@@ -32,16 +32,26 @@ class ReleaseClientTests(unittest.TestCase):
         selected = GitHubReleaseClient.select_release_from_list(releases)
         self.assertIsNone(selected)
 
-    def test_fallback_to_latest_endpoint(self):
-        client = StubReleaseClient(
-            {
-                GITHUB_RELEASES_API: [([{"draft": True, "prerelease": False, "tag_name": ""}], None)],
-                GITHUB_LATEST_API: [({"tag_name": "v25.09.2", "prerelease": False}, None)],
-            }
-        )
-        release, error = client.latest_release()
-        self.assertIsNone(error)
-        self.assertEqual(release, ReleaseInfo(tag="25.09.2"))
+    def test_designated_latest_takes_precedence(self):
+        client = StubReleaseClient({
+            GITHUB_RELEASES_API: [([{"tag_name": "v26.01"}], None)],
+            GITHUB_LATEST_API: [({"tag_name": "v25.09.2"}, None)],
+        })
+        self.assertEqual(client.latest_release(), (ReleaseInfo("25.09.2"), None))
+        self.assertEqual(len(client._responses[GITHUB_RELEASES_API]), 1)
+
+    def test_fallback_selects_highest_valid_stable_tag(self):
+        client = StubReleaseClient({
+            GITHUB_LATEST_API: [(None, "unavailable")],
+            GITHUB_RELEASES_API: [([
+                {"tag_name": "v25.01"},
+                {"tag_name": "garbage99"},
+                {"tag_name": "v25.09.3rc1"},
+                {"tag_name": "v25.09.4", "draft": True},
+                {"tag_name": "v25.09.2"},
+            ], None)],
+        })
+        self.assertEqual(client.latest_release(), (ReleaseInfo("25.09.2"), None))
 
     def test_surfaces_error_when_no_valid_payload(self):
         client = StubReleaseClient(

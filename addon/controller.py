@@ -15,7 +15,7 @@ from .models import (
 )
 from .release_client import GitHubReleaseClient
 from .ui import ask_user, open_configuration_dialog, open_download_page, show_info
-from .versioning import is_newer
+from .versioning import is_newer, stable_release_tag, version_key
 
 
 class UpdateCheckController:
@@ -38,6 +38,8 @@ class UpdateCheckController:
         self.module_name = module_name
         self.mw = mw
         self.release_client = release_client or GitHubReleaseClient()
+        self._check_ticket = None
+        self._manual_requested = False
 
         self.now_provider = now_provider or (lambda: int(time.time()))
         self.current_version_getter = current_version_getter or (lambda: current_anki_version_str(self.mw))
@@ -76,56 +78,61 @@ class UpdateCheckController:
         updated = self.open_configuration_dialog_func(raw)
         if updated is None:
             return
-        self._save_raw_config(updated)
+        current = self._load_raw_config()
+        current.update({key: value for key, value in updated.items() if raw.get(key) != value})
+        self._save_raw_config(current)
+
+    def invalidate_check(self) -> None:
+        """Dismiss results from a profile that closed during the network check."""
+        self._check_ticket = None
+        self._manual_requested = False
 
     def _run_check_in_background(self, manual: bool) -> None:
-        def worker() -> CheckResult:
-            raw = self._load_raw_config()
-            normalized = config_state.normalize_config(raw)
+        if self._check_ticket is not None:
+            self._manual_requested |= manual
+            return
 
-            current = str(self.current_version_getter())
-            latest_release, error = self.release_client.latest_release()
-            if error or latest_release is None:
-                return CheckResult(
-                    status=STATUS_ERROR,
-                    current=current,
-                    error=error or "Could not fetch latest version information.",
-                    download_url=normalized.download_page_url,
-                )
-
-            now_ts = int(self.now_provider())
-            updated_raw = config_state.update_success_state(raw, now_ts, latest_release.tag)
-            self._save_raw_config(updated_raw)
-
-            if is_newer(latest_release.tag, current):
-                native_available = bool(self.launcher_available_func())
-
-                return CheckResult(
-                    status=STATUS_UPDATE_AVAILABLE,
-                    current=current,
-                    latest=latest_release.tag,
-                    download_url=normalized.download_page_url,
-                    native_launcher_available=native_available,
-                )
-
-            return CheckResult(
-                status=STATUS_UP_TO_DATE,
-                current=current,
-                latest=latest_release.tag,
-                download_url=normalized.download_page_url,
-            )
+        ticket = object()
+        self._check_ticket = ticket
+        self._manual_requested = manual
 
         def on_done(future):
+            if self._check_ticket is not ticket:
+                return
+            show_manual = self._manual_requested
+            self.invalidate_check()
+            download_url = CheckResult(status=STATUS_ERROR).download_url
             try:
-                result = future.result() if hasattr(future, "result") else future
-            except Exception as err:
+                raw = self._load_raw_config()
+                download_url = config_state.normalize_config(raw).download_page_url
+                latest_release, error = future.result()
+                tag = stable_release_tag(latest_release.tag) if latest_release else None
+                current = str(self.current_version_getter())
+                if error or tag is None:
+                    raise ValueError(error or "Could not fetch a valid stable release.")
+                if version_key(current) is None:
+                    raise ValueError("Could not identify the installed Anki version.")
+                available = is_newer(tag, current)
+                updated = config_state.update_success_state(raw, self.now_provider(), tag)
+                self._save_raw_config(updated)
                 result = CheckResult(
-                    status=STATUS_ERROR,
-                    error="Background task failed: %s" % err,
+                    status=STATUS_UPDATE_AVAILABLE if available else STATUS_UP_TO_DATE,
+                    current=current,
+                    latest=tag,
+                    download_url=download_url,
+                    native_launcher_available=available and bool(self.launcher_available_func()),
                 )
-            self._finish_check(manual, result)
+            except Exception as err:
+                result = CheckResult(status=STATUS_ERROR, error=str(err), download_url=download_url)
+            self._finish_check(show_manual, result)
 
-        self.mw.taskman.run_in_background(worker, on_done)
+        try:
+            self.mw.taskman.run_in_background(
+                self.release_client.latest_release, on_done, uses_collection=False,
+            )
+        except Exception as err:
+            self.invalidate_check()
+            self._finish_check(manual, CheckResult(status=STATUS_ERROR, error=str(err)))
 
     def _finish_check(self, manual: bool, result: CheckResult) -> None:
         if result.status == STATUS_ERROR:
@@ -152,7 +159,7 @@ class UpdateCheckController:
         if result.native_launcher_available:
             if self.ask_user_func(
                 "A new Anki version is available.\n\n"
-                "Installed: %s\nLatest:    %s\n\n"
+                "Installed: %s\nLatest official stable: %s\n\n"
                 "Run Anki's built-in Upgrade/Downgrade now?"
                 % (result.current or "?", result.latest or "?")
             ):
@@ -169,7 +176,7 @@ class UpdateCheckController:
 
         if self.ask_user_func(
             "A new Anki version is available.\n\n"
-            "Installed: %s\nLatest:    %s\n\n"
+            "Installed: %s\nLatest official stable: %s\n\n"
             "Open the official download page now?"
             % (result.current or "?", result.latest or "?")
         ):

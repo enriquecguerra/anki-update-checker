@@ -6,6 +6,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .models import ReleaseInfo
+from .versioning import stable_release_tag, version_key
 
 GITHUB_RELEASES_API = "https://api.github.com/repos/ankitects/anki/releases"
 GITHUB_LATEST_API = "https://api.github.com/repos/ankitects/anki/releases/latest"
@@ -33,51 +34,33 @@ class GitHubReleaseClient:
         except Exception as err:  # pragma: no cover - exercised through public API tests
             return None, str(err)
 
-    @staticmethod
-    def select_release_from_list(releases: Sequence[Dict[str, Any]]) -> Optional[ReleaseInfo]:
-        """Select newest eligible release from API list payload."""
-        for release in releases:
-            if not isinstance(release, dict):
-                continue
-            if release.get("draft"):
-                continue
-
-            if bool(release.get("prerelease")):
-                continue
-
-            tag = str(release.get("tag_name") or "").lstrip("v").strip()
-            if not tag:
-                continue
-
-            return ReleaseInfo(tag=tag)
-        return None
+    @classmethod
+    def select_release_from_list(cls, releases: Sequence[Dict[str, Any]]) -> Optional[ReleaseInfo]:
+        stable = (cls.release_from_latest_payload(item) for item in releases)
+        return max(
+            (release for release in stable if release is not None),
+            key=lambda release: version_key(release.tag),
+            default=None,
+        )
 
     @staticmethod
-    def release_from_latest_payload(payload: Dict[str, Any]) -> Optional[ReleaseInfo]:
-        """Build ReleaseInfo from /releases/latest payload."""
-        if not isinstance(payload, dict):
+    def release_from_latest_payload(payload: Any) -> Optional[ReleaseInfo]:
+        if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
             return None
-        if bool(payload.get("prerelease", False)):
-            return None
-
-        tag = str(payload.get("tag_name") or "").lstrip("v").strip()
-        if not tag:
-            return None
-
-        return ReleaseInfo(tag=tag)
+        tag = stable_release_tag(payload.get("tag_name") or "")
+        return ReleaseInfo(tag=tag) if tag else None
 
     def latest_release(self) -> Tuple[Optional[ReleaseInfo], Optional[str]]:
-        """Return (release_info, error)."""
+        """Use GitHub's designated stable release, then fall back to stable tags."""
+        latest_payload, latest_error = self._http_get_json(GITHUB_LATEST_API)
+        release = self.release_from_latest_payload(latest_payload)
+        if release is not None:
+            return release, None
+
         list_payload, list_error = self._http_get_json(GITHUB_RELEASES_API)
         if isinstance(list_payload, list):
             release = self.select_release_from_list(list_payload)
-            if release:
-                return release, None
-
-        latest_payload, latest_error = self._http_get_json(GITHUB_LATEST_API)
-        if isinstance(latest_payload, dict):
-            release = self.release_from_latest_payload(latest_payload)
-            if release:
+            if release is not None:
                 return release, None
 
         errors: List[str] = []

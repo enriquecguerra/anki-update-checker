@@ -31,7 +31,8 @@ class CompletedFuture:
 
 
 class ImmediateTaskMan:
-    def run_in_background(self, worker, on_done):
+    def run_in_background(self, worker, on_done, *, uses_collection):
+        assert not uses_collection
         try:
             value = worker()
             fut = CompletedFuture(value=value)
@@ -201,6 +202,58 @@ class ControllerTests(unittest.TestCase):
 
         self.assertEqual(len(mw.addonManager.writes), 1)
         self.assertEqual(mw.addonManager.writes[0]["check_interval"], "6h")
+
+    def test_check_merges_current_settings_and_coalesces_requests(self):
+        cfg = self._base_config()
+        mw = FakeMw(cfg)
+        queued = []
+        messages = []
+        def enqueue(worker, callback, *, uses_collection):
+            self.assertFalse(uses_collection)
+            queued.append((worker, callback))
+        mw.taskman.run_in_background = enqueue
+        controller = UpdateCheckController(
+            "unpacked", mw, release_client=StubReleaseClient(ReleaseInfo("25.09")),
+            current_version_getter=lambda: "25.09", show_info_func=messages.append,
+        )
+        controller.maybe_check_on_startup()
+        controller.run_manual_check()
+        controller.run_manual_check()
+        self.assertEqual(len(queued), 1)
+        cfg["check_interval"] = "7d"
+        cfg["custom_key"] = True
+        mw.addonManager.writeConfig("unpacked", cfg)
+        worker, callback = queued[0]
+        callback(CompletedFuture(value=worker()))
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(mw.addonManager._config["check_interval"], "7d")
+        self.assertTrue(mw.addonManager._config["custom_key"])
+        self.assertEqual(mw.addonManager._config["_last_known_latest"], "25.09")
+
+    def test_settings_dialog_preserves_check_state_updated_while_open(self):
+        mw = FakeMw(self._base_config())
+        def edit(raw):
+            latest = mw.addonManager.getConfig("unpacked")
+            latest["_last_check_ts"] = 999
+            mw.addonManager.writeConfig("unpacked", latest)
+            return dict(raw, check_interval="6h")
+        UpdateCheckController("unpacked", mw, open_configuration_dialog_func=edit).open_configuration()
+        self.assertEqual(mw.addonManager._config["_last_check_ts"], 999)
+        self.assertEqual(mw.addonManager._config["check_interval"], "6h")
+
+    def test_ignores_completion_from_closed_profile(self):
+        mw = FakeMw(self._base_config())
+        queued = []
+        def enqueue(worker, callback, *, uses_collection):
+            queued.append((worker, callback))
+        mw.taskman.run_in_background = enqueue
+        messages = []
+        controller = UpdateCheckController("unpacked", mw, show_info_func=messages.append)
+        controller.run_manual_check()
+        controller.invalidate_check()
+        queued[0][1](CompletedFuture(value=(ReleaseInfo("25.09"), None)))
+        self.assertEqual(mw.addonManager.writes, [])
+        self.assertEqual(messages, [])
 
 
 if __name__ == "__main__":

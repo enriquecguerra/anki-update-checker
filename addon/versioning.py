@@ -1,46 +1,45 @@
-# -*- coding: utf-8 -*-
-"""Version normalization and comparison helpers."""
+"""Version normalization and comparison helpers for Anki release tags."""
 
 import re
-from typing import Tuple
+from typing import Optional, Tuple
+
+_VERSION = re.compile(
+    r"v?(\d+(?:\.\d+)*)(?:[.-]?(alpha|a|beta|b|rc)[.-]?(\d*))?(?:\+[\w.-]+)?",
+    re.IGNORECASE,
+)
+_STAGE = {"alpha": 0, "a": 0, "beta": 1, "b": 1, "rc": 2}
+VersionKey = Tuple[Tuple[int, ...], int, int]
 
 
-def extract_numeric_tokens(value: str) -> Tuple[int, ...]:
-    """Extract numeric tokens from a version string.
+def version_key(value: str) -> Optional[VersionKey]:
+    """Order numeric versions and prereleases, ignoring local build metadata."""
+    match = _VERSION.fullmatch(str(value).strip())
+    if not match:
+        return None
+    numbers, stage, number = match.groups()
+    try:
+        parts = [int(item) for item in numbers.split(".")]
+        while len(parts) > 1 and parts[-1] == 0:
+            parts.pop()
+        return tuple(parts), _STAGE[stage.lower()] if stage else 3, int(number or 0)
+    except ValueError:
+        return None
 
-    Examples:
-      "25.09.1" -> (25, 9, 1)
-      "v25.09" -> (25, 9)
-      "25.09rc1" -> (25, 9, 1)
-    """
-    tokens = [int(item) for item in re.findall(r"\d+", str(value))]
-    if not tokens:
-        return (0,)
-    return tuple(tokens)
+
+def stable_release_tag(value: str) -> Optional[str]:
+    tag = str(value).strip()
+    key = version_key(tag)
+    if key is None or key[1] != 3 or "+" in tag or "." not in tag:
+        return None
+    return tag[1:] if tag[:1].lower() == "v" else tag
 
 
 def compare_versions(left: str, right: str) -> int:
-    """Compare two version strings.
-
-    Returns:
-      1  if left > right
-      0  if equal
-      -1 if left < right
-    """
-    left_tokens = extract_numeric_tokens(left)
-    right_tokens = extract_numeric_tokens(right)
-
-    max_len = max(len(left_tokens), len(right_tokens))
-    left_norm = left_tokens + (0,) * (max_len - len(left_tokens))
-    right_norm = right_tokens + (0,) * (max_len - len(right_tokens))
-
-    if left_norm > right_norm:
-        return 1
-    if left_norm < right_norm:
-        return -1
-    return 0
+    left_key, right_key = version_key(left), version_key(right)
+    if left_key is None or right_key is None:
+        raise ValueError("Unrecognized Anki version.")
+    return (left_key > right_key) - (left_key < right_key)
 
 
 def is_newer(latest: str, current: str) -> bool:
-    """Return True if latest version is newer than current."""
     return compare_versions(latest, current) > 0

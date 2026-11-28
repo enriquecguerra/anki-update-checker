@@ -86,10 +86,18 @@ class LauncherAdapterTests(unittest.TestCase):
         action = FakeAction(text="Upgrade/Downgrade", name="action_upgrade_downgrade")
         mw = FakeMw(tools_actions=[action])
 
-        with patch("update_checker_pkg.launcher_adapter.launcher_executable_available", return_value=False):
+        with patch("update_checker_pkg.launcher_adapter.launcher_executable_available", return_value=True):
             self.assertTrue(launcher_adapter.try_run_native_launcher(mw))
 
         self.assertEqual(action.trigger_count, 1)
+
+    def test_menu_cannot_bypass_missing_launcher(self):
+        action = FakeAction(text="Upgrade/Downgrade")
+        mw = FakeMw(tools_actions=[action])
+        with patch("update_checker_pkg.launcher_adapter.launcher_executable_available", return_value=False):
+            self.assertFalse(launcher_adapter.native_launcher_available(mw))
+            self.assertFalse(launcher_adapter.try_run_native_launcher(mw))
+        self.assertEqual(action.trigger_count, 0)
 
     def test_action_classifier_requires_both_tokens(self):
         action_ok = FakeAction(text="Upgrade/Downgrade")

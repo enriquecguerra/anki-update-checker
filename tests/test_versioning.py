@@ -2,14 +2,23 @@ import unittest
 from _test_loader import ensure_package_loaded
 ensure_package_loaded()
 
-from update_checker_pkg.versioning import compare_versions, extract_numeric_tokens, is_newer
+from update_checker_pkg.versioning import compare_versions, is_newer, stable_release_tag
 
 
 class VersioningTests(unittest.TestCase):
-    def test_extract_tokens(self):
-        self.assertEqual(extract_numeric_tokens("v25.09.2"), (25, 9, 2))
-        self.assertEqual(extract_numeric_tokens("25.09rc1"), (25, 9, 1))
-        self.assertEqual(extract_numeric_tokens("no-version"), (0,))
+    def test_stable_and_prerelease_validation(self):
+        self.assertEqual(stable_release_tag(" v25.09.2 "), "25.09.2")
+        for value in ("25.09rc1", "25.09.2-beta.1", "latest123", "25.09+build.7"):
+            self.assertIsNone(stable_release_tag(value))
+
+    def test_final_is_newer_than_prerelease(self):
+        self.assertTrue(is_newer("25.09", "25.09rc1"))
+        self.assertTrue(is_newer("25.09rc2", "25.09-beta.9"))
+        self.assertTrue(is_newer("25.09", "25.09.0-rc.4"))
+
+    def test_fork_metadata_does_not_count_as_a_version_component(self):
+        self.assertEqual(compare_versions("26.09.4", "26.09.4+fsrs7.build.115"), 0)
+        self.assertTrue(is_newer("26.09.5", "26.09.4+fsrs7.build.115"))
 
     def test_compare_dynamic_padding(self):
         self.assertEqual(compare_versions("25.09", "25.09.0"), 0)

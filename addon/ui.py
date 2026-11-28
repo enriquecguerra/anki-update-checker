@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """UI helpers for menus and dialogs."""
 
-import re
 from typing import Any, Callable, Dict, Iterable, Optional
 
-from .config_state import DEFAULT_CONFIG
+from .config_state import DEFAULT_CONFIG, normalize_config
+from .intervals import normalize_interval
 from .launcher_adapter import clean_label, is_upgrade_downgrade_action
 
 MENU_ACTION_TEXT = "Update Checker"
@@ -170,27 +170,6 @@ def show_info(message: str) -> None:
     showInfo(message, parent=mw)
 
 
-def _normalize_interval_input(value: str) -> Optional[Any]:
-    lowered = str(value or "").strip().lower().replace(" ", "")
-    if not lowered:
-        return None
-    if lowered in ("startup", "always", "eachstartup", "everystartup", "0", "0d", "0h", "0m", "0s"):
-        return "startup"
-    if lowered in ("never", "off", "disabled"):
-        return "never"
-    if re.match(r"^\d+[smhd]$", lowered):
-        return lowered
-    try:
-        numeric = float(lowered)
-    except Exception:
-        return None
-    if numeric < 0:
-        return None
-    if numeric.is_integer():
-        return int(numeric)
-    return numeric
-
-
 def _resolve_interval_for_save(
     check_on_startup_enabled: bool,
     selected_value: Any,
@@ -198,13 +177,13 @@ def _resolve_interval_for_save(
     existing_interval: Any,
 ) -> Optional[Any]:
     if not check_on_startup_enabled:
-        preserved = _normalize_interval_input(str(existing_interval))
+        preserved = normalize_interval(existing_interval)
         if preserved is not None:
             return preserved
         return DEFAULT_CONFIG["check_interval"]
 
     interval_value = custom_text if selected_value == CUSTOM_INTERVAL_SENTINEL else str(selected_value)
-    return _normalize_interval_input(interval_value)
+    return normalize_interval(interval_value)
 
 
 def open_configuration_dialog(raw_config: Any) -> Optional[Dict[str, Any]]:
@@ -240,7 +219,7 @@ def open_configuration_dialog(raw_config: Any) -> Optional[Dict[str, Any]]:
     root_layout.addLayout(form)
 
     check_on_startup = QCheckBox("Enable automatic checks on profile open")
-    check_on_startup.setChecked(bool(config.get("check_on_startup", True)))
+    check_on_startup.setChecked(normalize_config(config).check_on_startup)
     form.addRow("Automatic checks", check_on_startup)
 
     interval_wrapper = QWidget(dialog)
@@ -342,6 +321,7 @@ def open_configuration_dialog(raw_config: Any) -> Optional[Dict[str, Any]]:
     buttons.accepted.connect(on_accept)
     buttons.rejected.connect(dialog.reject)
 
-    if dialog.exec():
-        return result.get("config")
-    return None
+    try:
+        return result.get("config") if dialog.exec() else None
+    finally:
+        dialog.deleteLater()

@@ -29,9 +29,15 @@ def on_profile_did_open() -> None:
     controller.maybe_check_on_startup()
 
 
+def on_profile_will_close() -> None:
+    if _CONTROLLER is not None:
+        _CONTROLLER.invalidate_check()
+
+
 def register_hooks() -> None:
     global _HOOK_REGISTERED
     if _HOOK_REGISTERED:
         return
     gui_hooks.profile_did_open.append(on_profile_did_open)
+    gui_hooks.profile_will_close.append(on_profile_will_close)
     _HOOK_REGISTERED = True

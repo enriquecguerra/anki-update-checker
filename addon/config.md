@@ -14,7 +14,7 @@ Supported values:
 - `"startup"`, `"always"`, `"0"`, `"0s"`, `"0m"`, `"0h"`, `"0d"`: check every profile open.
 - `"never"`, `"off"`, `"disabled"`: disable automatic checks.
 - `"<N>s"`, `"<N>m"`, `"<N>h"`, `"<N>d"`: run every N seconds/minutes/hours/days.
-- Number value: interpreted as days (legacy-friendly behavior).
+- Numeric values and numeric strings: interpreted as days.
 
 If invalid, fallback is `startup` behavior.
 

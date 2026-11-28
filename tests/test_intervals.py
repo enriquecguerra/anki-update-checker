@@ -21,6 +21,8 @@ class IntervalTests(unittest.TestCase):
 
     def test_numeric_check_interval_is_days(self):
         self.assertEqual(interval_seconds_from_config({"check_interval": 2}), 172800)
+        self.assertEqual(interval_seconds_from_config({"check_interval": "2"}), 172800)
+        self.assertEqual(interval_seconds_from_config({"check_interval": "0.5"}), 43200)
 
     def test_removed_legacy_key_is_ignored(self):
         self.assertEqual(interval_seconds_from_config({"check_interval_days": 1.5}), 0)
