@@ -64,4 +64,4 @@ Default config:
 Detailed key reference: [config.md](./addon/config.md)  
 Developer docs: [DEVELOPMENT.md](./addon/DEVELOPMENT.md)
 
-This project was made by Enrique C. Guerra with support by GPT-5.3-Codex
+> This project was created by Enrique C. Guerra with the assistance of agentic AI.
