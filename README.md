@@ -4,6 +4,10 @@ Update Checker compares your installed Anki Desktop version with the latest offi
 
 AnkiWeb page: https://ankiweb.net/shared/info/323305297
 
+## Screenshots
+
+![Update Checker configuration with automatic checks and the official download URL](docs/screenshots/update-checker-settings.png)
+
 ## Highlights
 
 - Tools submenu: `Tools -> Update Checker`
